@@ -26,29 +26,29 @@ p5_run_logged() (
     p5_timeout_argv "$seconds" "$bins" "$exe" "$@" || return $?
     trap 'exit 130' INT
     trap 'exit 143' TERM
+    trap 'exit 129' HUP
     [ "$style" = quiet ] || p5_log "$label (details: $log)"
-    "${P5_TIMEOUT_ARGV[@]}" > "$log" 2>&1 <&0 &
+    "${P5_TIMEOUT_ARGV[@]}" > "$log" 2>&1 <&0 9>&- &
     pid=$!
     # Bash 3.2 unwinds function locals before running EXIT on a signal. Capture
     # this numeric PID now instead of referring to a local from the trap.
-    trap "kill -TERM $pid 2>/dev/null || :; wait $pid 2>/dev/null || :" EXIT
-    if [ "$style" != quiet ]; then
-        while kill -0 "$pid" 2>/dev/null; do
-            if [ "$((SECONDS-sampled))" -ge 2 ]; then
-                sampled=$SECONDS
-                percent=''
-                [ "$style" != progress ] || percent=$(p5_output_percent "$log")
-                if [ -n "$percent" ] && [ "$percent" -ge "$((previous+10))" ]; then
-                    p5_log "$label: ${percent}% reported, $((SECONDS-started))s elapsed"
-                    previous=$percent; last=$SECONDS
-                elif [ "$((SECONDS-last))" -ge 10 ]; then
-                    p5_log "$label: working, $((SECONDS-started))s elapsed"
-                    last=$SECONDS
-                fi
+    trap "p5_stop_tree $pid" EXIT
+    while kill -0 "$pid" 2>/dev/null; do
+        p5_operation_alive || exit 129
+        if [ "$style" != quiet ] && [ "$((SECONDS-sampled))" -ge 2 ]; then
+            sampled=$SECONDS
+            percent=''
+            [ "$style" != progress ] || percent=$(p5_output_percent "$log")
+            if [ -n "$percent" ] && [ "$percent" -ge "$((previous+10))" ]; then
+                p5_log "$label: ${percent}% reported, $((SECONDS-started))s elapsed"
+                previous=$percent; last=$SECONDS
+            elif [ "$((SECONDS-last))" -ge 10 ]; then
+                p5_log "$label: working, $((SECONDS-started))s elapsed"
+                last=$SECONDS
             fi
-            sleep 0.2
-        done
-    fi
+        fi
+        sleep 0.2
+    done
     wait "$pid" || result=$?
     trap - EXIT
     pid=''

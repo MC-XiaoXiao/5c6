@@ -248,11 +248,19 @@ p5_prepare_ibss() {
     p5_confirm_ibss "$fields" "$nonce" "$transport"
 }
 p5_device_lock() {
-    # The inherited descriptor keeps the kernel lock until this Bash exits.
-    local path=${1:-"$HOME/.cache/project5c-native6-device.lock"}
+    # Keep the inode: deleting a lock file could allow two device operations.
+    local path=${1:-"$HOME/.cache/project5c-native6-device.lock"} owner
     mkdir -p "$(dirname -- "$path")" || return $?
-    exec 9> "$path" || return $?
-    flock -n 9 || { p5_fail 'Another device operation is running'; return 2; }
+    exec 9>> "$path" || return $?
+    if ! flock -n 9; then
+        owner=$(cat "$path")
+        exec 9>&-
+        p5_fail "Another device operation is running (lock: $path${owner:+; owner PID: $owner})"
+        return 2
+    fi
+    owner=$(sh -c 'echo "$PPID"') || return $?
+    : > "$path"
+    printf '%s\n' "$owner" >&9
 }
 p5_ramboot() {
     local bundle=$1 bins=$2 ecid=$3 execute=$4 report target args id fields kernel dependency

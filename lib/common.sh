@@ -2,9 +2,11 @@
 # Shared Bash 3.2 utilities. No embedded interpreter or script self-hashes.
 if [ "${P5_COMMON_LOADED:-no}" = yes ]; then return 0; fi
 P5_COMMON_LOADED=yes
+export P5_CLI_PID=${P5_CLI_PID:-$$}
 P5_LIB=$(CDPATH= cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 P5_ROOT=$(CDPATH= cd -- "$P5_LIB/.." && pwd -P)
 source "$P5_LIB/host.sh"
+source "$P5_LIB/process.sh"
 p5_macos_env
 P5_ARCH=$(p5_host_arch)
 if [ "$(uname -s)" = Darwin ]; then P5_TOOLS="$P5_ROOT/bin/macos"; else P5_TOOLS="$P5_ROOT/bin/linux/$P5_ARCH"; fi
@@ -113,30 +115,33 @@ p5_timeout_argv() {
 }
 p5_run_timeout() (
     p5_timeout_argv "$@" || return $?
-    exec "${P5_TIMEOUT_ARGV[@]}"
+    p5_run_supervised "$(($1+17))" "${P5_TIMEOUT_ARGV[@]}"
 )
-p5_run_live() {
+p5_run_live() (
     local seconds=$1 bins=$2 label=$3 exe=$4; shift 4
     [ ! -x "$bins/$exe" ] || exe="$bins/$exe"
     local timeout=timeout command result=0
-    # script puts the outer terminal in raw mode. Keep LF -> CRLF processing
-    # on its slave so streamed lines return to column one through tee as well.
+    # Give script EOF on stdin so it cannot put the outer terminal in raw
+    # mode: Ctrl+C must signal our supervisor even if checkm8 ignores it.
+    # Its slave remains a real PTY with LF -> CRLF processing for live output.
     if [ "$(uname -s)" = Darwin ]; then
         timeout=gtimeout
         # Keep the shell as script's direct child so macOS script also returns
         # 128+signal when timeout itself is killed by --kill-after. Pass the
         # library path as an argument: SIP purges DYLD_* at script/bash launch.
         local library="$bins/lib${DYLD_LIBRARY_PATH:+:$DYLD_LIBRARY_PATH}"
-        script -q /dev/null /bin/bash -c 'stty opost onlcr; "$@"; exit $?' p5-live "$timeout" --verbose --kill-after=15 "$seconds" env "DYLD_LIBRARY_PATH=$library" "$exe" "$@" >&2 || result=$?
+        p5_run_supervised "$((seconds+17))" script -q /dev/null /bin/bash -c 'stty opost onlcr; "$@"; exit $?' p5-live "$timeout" --verbose --kill-after=15 "$seconds" env "DYLD_LIBRARY_PATH=$library" "$exe" "$@" </dev/null >&2 || result=$?
     else
         # Older util-linux releases take a shell command string. Bash %q keeps
         # filenames and arguments literal, including quotes and shell syntax.
         printf -v command '%q ' /bin/bash -c 'stty opost onlcr; "$@"; exit $?' p5-live "$timeout" --verbose --kill-after=15 "$seconds" "$exe" "$@"
-        (p5_tool_env "$bins"; SHELL=/bin/bash script -qefc "$command" /dev/null) >&2 || result=$?
+        p5_tool_env "$bins"
+        export SHELL=/bin/bash
+        p5_run_supervised "$((seconds+17))" script -qefc "$command" /dev/null </dev/null >&2 || result=$?
     fi
     case "$result" in 124|137) printf '[FAIL] %s exceeded its %ss time limit (exit %s)\n' "$label" "$seconds" "$result" >&2 ;; esac
     return "$result"
-}
+)
 p5_hfs_run() {
     # Directory, permission and readback operations are too frequent for step logs.
     # Keep tool diagnostics and show them only when an operation fails.

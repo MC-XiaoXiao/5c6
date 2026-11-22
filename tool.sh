@@ -4,6 +4,9 @@ set -euo pipefail
 ROOT=$(CDPATH= cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 LIB="$ROOT/lib"
 source "$LIB/host.sh"
+source "$LIB/process.sh"
+export P5_CLI_PID=$$
+DEVICE_PID=''
 VERSION=6.1.3
 ACTIVATION=hacktivate
 JAILBREAK=yes
@@ -235,6 +238,16 @@ prepare_firmware() {
     printf '\nFirmware ready: %s/session\nModel: %s | iOS: %s | Activation: %s | Jailbreak: %s\n' "$WORK" "$MODEL" "$VERSION" "$ACTIVATION" "$JAILBREAK"
     printf 'Patch profile: %s | Runtime extras: %s\n' "$PROFILE" "${EXTRAS:-none}"
 }
+run_device_operation() {
+    local status=0
+    # wait on an asynchronous child lets Bash run signal traps immediately.
+    # An explicit stdin redirection preserves prompts in the backend.
+    bash "$@" <&0 &
+    DEVICE_PID=$!
+    wait "$DEVICE_PID" || status=$?
+    DEVICE_PID=''
+    return "$status"
+}
 flash_device() {
     if [ "$EXECUTE" = yes ] && [ "$ERASE" != yes ]; then fail 'Flash requires --execute --erase'; return 2; fi
     prepare_firmware || return $?
@@ -243,7 +256,7 @@ flash_device() {
     local args=(--session "$WORK/session" --ecid "$ECID" --tools-dir "$HOST_TOOLS" --idevicerestore "$HOST_TOOLS/idevicerestore")
     if [ "$EXECUTE" = yes ]; then args+=(--execute --erase); fi
     # The install backend boots the restore ramdisk, waits for restored, and flashes.
-    bash "$LIB/restore.sh" install ${args[@]+"${args[@]}"} || return $?
+    run_device_operation "$LIB/restore.sh" install ${args[@]+"${args[@]}"} || return $?
     if [ "$EXECUTE" = yes ]; then
         bash "$LIB/boot.sh" record --state "$ROOT/runtime/devices" --work "$WORK" --model "$MODEL" --ecid "$ECID" || return $?
         MODE='Awaiting manual DFU'
@@ -268,7 +281,7 @@ tethered_boot() {
     local args=(--bundle "$WORK/bundle" --ecid "$ECID" --tools-dir "$HOST_TOOLS")
     if [ "$EXECUTE" = yes ]; then args+=(--execute); fi
     # Boot the installed OS from its matching patch bundle, without a restore ramdisk.
-    bash "$LIB/patches.sh" ramboot ${args[@]+"${args[@]}"}
+    run_device_operation "$LIB/patches.sh" ramboot ${args[@]+"${args[@]}"}
 }
 ask() { printf '%s [%s]: ' "$1" "$2"; IFS= read -r REPLY || return 1; REPLY=${REPLY:-$2}; }
 ready_for_usb() {
@@ -406,12 +419,17 @@ export P5_TOOL_LOG_DIR="$RUN_LOG.tools"
 LOG_FIFO="$RUN_LOG.pipe"
 mkfifo -m 600 "$LOG_FIFO"
 exec 3>&1 4>&2
-(trap '' INT TERM; exec tee -a "$RUN_LOG" < "$LOG_FIFO" 3>&- 4>&-) &
+(trap '' HUP INT TERM; exec tee -a "$RUN_LOG" < "$LOG_FIFO" 3>&- 4>&-) &
 LOG_TEE_PID=$!
 exec > "$LOG_FIFO" 2>&1
 finish_log() {
     local status=$?
     trap - EXIT
+    trap '' HUP INT TERM
+    if [ -n "$DEVICE_PID" ]; then
+        p5_stop_tree "$DEVICE_PID"
+        DEVICE_PID=''
+    fi
     if [ "$status" -eq 0 ]; then
         progress "Command finished: $COMMAND (exit $status). Log: $RUN_LOG"
     else
@@ -426,6 +444,7 @@ finish_log() {
 trap finish_log EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
+trap 'exit 129' HUP
 progress "Start $COMMAND. Run log: $RUN_LOG"
 progress "Tool diagnostics: $P5_TOOL_LOG_DIR"
 progress "Check host dependencies"
