@@ -2,8 +2,10 @@
 source "$(dirname -- "${BASH_SOURCE[0]}")/common.sh"
 p5_bootstrap() {
     local output=$1 patches="$P5_ROOT/resources/jailbreak" count essential rel hashes='{}' stage archive name tree escaped
-    p5_temp
+    output=$(p5_abs "$output") || return $?
+    p5_temp || return $?
     stage=$(mktemp -d "$P5_TMP/bootstrap.XXXXXX") || return $?
+    stage=$(p5_abs "$stage") || return $?
     : > "$stage/entries"
     for name in cydia.tar.gz substrate.tar; do
         archive="$patches/$name"; tree="$stage/$name.files"; mkdir -p "$tree" || return $?
@@ -30,7 +32,14 @@ p5_bootstrap() {
     printf '#mtree\n' > "$stage/output.mtree"
     # The second archive overrides duplicate paths, matching installation order.
     awk '{entry[$1]=$0} END{for(path in entry)print entry[path]}' "$stage/entries" | LC_ALL=C sort >> "$stage/output.mtree" || return $?
-    bsdtar --format=ustar -s ',^\./,,HS' -cf "$output" "@$stage/output.mtree" || return $?
+    # mtree checkfs compares entries with host paths relative to the working
+    # directory. Use an empty directory to avoid collisions such as macOS
+    # ~/Library/Preferences; explicit cd also works with older bsdtar versions.
+    mkdir "$stage/empty" || return $?
+    (
+        CDPATH= cd -- "$stage/empty" || exit $?
+        bsdtar --format=ustar -s ',^\./,,HS' -cf "$output" "@$stage/output.mtree"
+    ) || return $?
     count=$(($(wc -l < "$stage/output.mtree")-1))
     essential='["Applications/Cydia.app/Cydia","bin/bash","usr/bin/dpkg","usr/bin/dpkg-query","usr/libexec/cydia/startup","private/project5c-jailbreak/seed/lib/dpkg/status"]'
     while IFS= read -r rel; do
