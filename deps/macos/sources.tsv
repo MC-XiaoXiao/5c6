@@ -1,0 +1,27 @@
+# scope	name	version	bytes	sha256	url
+runtime	make	4.4.1	2348200	dd16fb1d67bfab79a72f5e8390735c49e3e8e70b4945a15ab1f81ddb78658fb3	https://ftp.gnu.org/gnu/make/make-4.4.1.tar.gz
+build	m4	1.4.21	2080016	f25c6ab51548a73a75558742fb031e0625d6485fe5f9155949d6486a2408ab66	https://ftp.gnu.org/gnu/m4/m4-1.4.21.tar.xz
+build	autoconf	2.73	2183815	259ddfa3bddc799cfb81489cc0f17dfdf1bd6d1505dda53c0f45ff60d6a4f9a7	https://ftp.gnu.org/gnu/autoconf/autoconf-2.73.tar.gz
+build	automake	1.19	1682600	e3e2c2e3abf37898138db5b6c1d1dc35c9160c5978be7947d2c741705251d445	https://ftp.gnu.org/gnu/automake/automake-1.19.tar.xz
+build	libtool	2.6.2	1093564	2ef1067c16c97db930fd740cc9bc3d3ba9a583804ae5ac42cc3e8719e49e191e	https://ftp.gnu.org/gnu/libtool/libtool-2.6.2.tar.xz
+runtime	pkgconf	3.0.10	429268	9371b2f6372da574d4c6dc96fe9b1463037bcf6afcb6671c1555afde7b17e2de	https://distfiles.ariadne.space/pkgconf/pkgconf-3.0.10.tar.xz
+build	cmake	3.31.8	78373419	d1449f969c54d5c00886d5b643340d493dfb3c81cb39ee29b35453395c11ebf7	https://github.com/Kitware/CMake/releases/download/v3.31.8/cmake-3.31.8-macos-universal.tar.gz
+runtime	zlib	1.3.2	1502830	bb329a0a2cd0274d05519d61c667c062e06990d72e125ee2dfa8de64f0119d16	https://zlib.net/zlib-1.3.2.tar.gz
+runtime	bzip2	1.0.8	810029	ab5a03176ee106d3f0fa90e381da478ddae405918153cca248e682cd0c4a2269	https://sourceware.org/pub/bzip2/bzip2-1.0.8.tar.gz
+runtime	xz	5.8.4	2799797	0014c7886930454fe8bd4228665b51af55eeae560ea135c9c4cd33f55b2591d9	https://github.com/tukaani-project/xz/releases/download/v5.8.4/xz-5.8.4.tar.gz
+runtime	openssl	3.5.9	53279637	603f5602e2eef00d77fbd429d34dcd5822bb301757a1bc9cdb24c670f1eb859a	https://github.com/openssl/openssl/releases/download/openssl-3.5.9/openssl-3.5.9.tar.gz
+runtime	curl	8.23.0	3453883	95b22eb32bf6d1fa6e3e9463bdb61cece3efc56d86576a9b3cbd428246a6d854	https://curl.se/download/curl-8.23.0.tar.bz2
+runtime	libxml2	2.15.4	3177444	98087fd181d9070724f3fbc65c7377db03038eb92bd882374daff44940138821	https://download.gnome.org/sources/libxml2/2.15/libxml2-2.15.4.tar.xz
+runtime	libarchive	3.8.10	6735604	56cad765459d5ee25a3b761f90c47d99379d28297fbfb72d908880d6b875fb96	https://www.libarchive.org/downloads/libarchive-3.8.10.tar.xz
+runtime	jq	1.8.2	1959950	71b8d6e8f5fe81f6c6d0d110e3892251f6ce76ed095abd315e26e6e1193af3af	https://github.com/jqlang/jq/releases/download/jq-1.8.2/jq-1.8.2.tar.gz
+runtime	coreutils	9.12	6704996	a480198559733e9b3da999e90543ac6f888a2caa544d8d664c5a1f17e528e210	https://ftp.gnu.org/gnu/coreutils/coreutils-9.12.tar.xz
+runtime	flock	0.4.0	109436	01bbd497d168e9b7306f06794c57602da0f61ebd463a3210d63c1d8a0513c5cc	https://github.com/discoteq/flock/releases/download/v0.4.0/flock-0.4.0.tar.xz
+runtime	libplist	2.8.0	519245	b1f59f7634c58b2481325a23ff4e3bf51574a42d868cbe466d2b39b04550752a	https://github.com/libimobiledevice/libplist/releases/download/2.8.0/libplist-2.8.0.tar.bz2
+runtime	libimobiledevice-glue	1.3.3	344299	920ce01382a32695f49b23292b4979a03f0afd16c58e8755d8b7f41804acc1a9	https://github.com/libimobiledevice/libimobiledevice-glue/releases/download/1.3.3/libimobiledevice-glue-1.3.3.tar.bz2
+runtime	libusb	1.0.30	656112	fea36f34f9156400209595e300840767ab1a385ede1dc7ee893015aea9c6dbaf	https://github.com/libusb/libusb/releases/download/v1.0.30/libusb-1.0.30.tar.bz2
+runtime	libusbmuxd	2.1.1	325055	5546f1aba1c3d1812c2b47d976312d00547d1044b84b6a461323c621f396efce	https://github.com/libimobiledevice/libusbmuxd/releases/download/2.1.1/libusbmuxd-2.1.1.tar.bz2
+runtime	libtatsu	1.0.5	302913	536fa228b14f156258e801a7f4d25a3a9dd91bb936bf6344e23171403c57e440	https://github.com/libimobiledevice/libtatsu/releases/download/1.0.5/libtatsu-1.0.5.tar.bz2
+runtime	libimobiledevice	1.4.0	714628	23cc0077e221c7d991bd0eb02150a0d49199bcca1ddf059edccee9ffd914939d	https://github.com/libimobiledevice/libimobiledevice/releases/download/1.4.0/libimobiledevice-1.4.0.tar.bz2
+runtime	libirecovery	1.3.1	337034	28a3a521782063c8eb2ee5f4c0f38a517e023853edb55856052cdd7ac400381b	https://github.com/libimobiledevice/libirecovery/releases/download/1.3.1/libirecovery-1.3.1.tar.bz2
+build	libzip	1.12.1	813384	c40062022a1963c80573d48f6070792297cecd7c6bffe3aefcac0d8b9bee8913	https://libzip.org/download/libzip-1.12.1.tar.xz
+build	libpng	1.6.59	1074540	d80dd2a38a37f803cb9b6ac7b14bd6e74ddc3b654780a8380bdf93523fdb4389	https://downloads.sourceforge.net/project/libpng/libpng16/1.6.59/libpng-1.6.59.tar.xz

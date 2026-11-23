@@ -10,3 +10,4 @@ bin/linux/arm64/idevicerestore
 /restore_*.log
 /.irecovery
 /tests/
+/deps/macos/local/

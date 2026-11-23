@@ -24,7 +24,12 @@ cp -- "$P5_ROOT/src/host/modem.c" "$OUT/src/project5c-baseband-native.c"
     p5_build_env
     cd -- "$OUT"
     autoreconf -fi
+    if [ "$(uname -s)" = Darwin ]; then export LDFLAGS="${LDFLAGS:-} -Wl,-headerpad_max_install_names"; fi
     ./configure --without-reverse-proxy
     make -j4
+    if [ "$(uname -s)" = Darwin ]; then
+        p5_macos_libzip_rpath src/idevicerestore
+        src/idevicerestore --version
+    fi
 ) > "$OUT/build.log" 2>&1
 p5_log "Built restore host: $OUT/src/idevicerestore"

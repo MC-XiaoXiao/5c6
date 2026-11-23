@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # Host paths are needed before package installation and by standalone builders.
+source "$(dirname -- "${BASH_SOURCE[0]}")/../deps/macos/env.sh"
 p5_host_arch() {
     local architecture
     architecture=$(uname -m) || return $?
@@ -18,8 +19,10 @@ p5_prepend_path() {
 }
 p5_macos_env() {
     [ "$(uname -s)" = Darwin ] || return 0
-    local candidate prefix directory
+    local candidate prefix directory method
     unset P5_BREW P5_BREW_PREFIX
+    method=$(p5_macos_method) || return $?
+    if [ "$method" = source ]; then p5_macos_source_env; return $?; fi
     candidate=$(command -v brew 2>/dev/null || :)
     if [ -z "$candidate" ]; then
         # Respect the selected Homebrew when it is on PATH. Only discover a
@@ -41,6 +44,7 @@ p5_build_env() {
     unset LD_LIBRARY_PATH DYLD_LIBRARY_PATH
     p5_macos_env || return $?
     [ "$(uname -s)" = Darwin ] || return 0
+    if [ "$(p5_macos_method)" = source ]; then p5_macos_source_build_env; return $?; fi
     [ -n "${P5_BREW_PREFIX:-}" ] || return 0
     # Homebrew prefixes GNU libtool commands with g to avoid Apple's libtool.
     if [ -x "$P5_BREW_PREFIX/opt/libtool/bin/glibtoolize" ]; then
@@ -56,4 +60,27 @@ p5_build_env() {
         p5_prepend_path PKG_CONFIG_PATH "$directory"
         p5_prepend_path CMAKE_PREFIX_PATH "$prefix"
     done
+}
+# Keep the dependency preflight in sync with the helper's lazy rebuild.
+p5_native_current() {
+    local binary=$1 root=$2 source
+    [ -x "$binary" ] || return 1
+    for source in "$root"/src/native/*.[ch] "$root/src/native/build.sh"; do
+        [ ! "$source" -nt "$binary" ] || return 1
+    done
+}
+
+p5_macos_libzip_rpath() {
+    local host=$1 dylibs commands zip_lib
+    dylibs=$(otool -L "$host") || return $?
+    if ! awk '$1 ~ /^@rpath\/libzip[.]/ {found=1} END {exit !found}' <<< "$dylibs"; then return 0; fi
+    zip_lib=$(pkg-config --variable=libdir libzip) || return $?
+    [ -d "$zip_lib" ] || { printf 'Missing libzip library directory: %s\n' "$zip_lib" >&2; return 2; }
+    commands=$(otool -l "$host") || return $?
+    if awk -v dir="$zip_lib" '
+      $1=="cmd" {rpath=($2=="LC_RPATH")}
+      rpath && $1=="path" {sub(/^[[:space:]]*path /,""); sub(/ \(offset [0-9]+\)$/,""); if($0==dir) found=1}
+      END {exit !found}' <<< "$commands"; then return 0; fi
+    install_name_tool -add_rpath "$zip_lib" "$host" || return $?
+    codesign -f -s - "$host"
 }

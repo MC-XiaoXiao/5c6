@@ -12,18 +12,25 @@ p5_bootstrap() {
         # Convert archive metadata directly to mtree, retaining uid/gid and
         # setuid bits even when the host cannot chown the extracted contents.
         bsdtar --format=mtree --options='!all,type,uid,gid,mode,size,link,!use-set' -cf "$stage/input.mtree" "@$archive" || return $?
-        awk '$1 !~ /^#/ && ($1 ~ /^\// || $1 ~ /(^|\/)\.\.(\/|$)/) {exit 2}' "$stage/input.mtree" || return $?
+        awk -v archive="$name" '
+          /^#/ {next}
+          $1 == "/." && / type=dir( |$)/ {next}
+          $1 ~ /^\// || $1 ~ /(^|\/)\.\.(\/|$)/ {
+            print "[FAIL] Unsafe mtree path in " archive ": " $1; exit 2
+          }' "$stage/input.mtree" >&2 || return $?
         bsdtar -xf "$archive" -C "$tree" --no-same-owner --no-same-permissions || return $?
         escaped=$(printf '%s' "$tree" | sed 's/\\/\\134/g; s/ /\\040/g')
         P5_MTREE_CONTENTS="$escaped" awk '
-          /^#/ || $1=="." {next}
+          /^#/ || $1=="." || $1=="/." {next}
           { original=$1; sub(/^\.\//,"",original); path=original;
             if (path ~ /^private\/var(\/|$)/) {
               if (path !~ /^private\/var\/lib(\/|$)/ && path !~ /^private\/var\/root\/Media\/Cydia(\/|$)/) next;
               sub(/^private\/var/,"private/project5c-jailbreak/seed",path);
             }
             if(path=="Library/LaunchDaemons/com.saurik.Cydia.Startup.plist")next;
-            if($0 !~ / type=(file|dir|link)( |$)/)exit 2;
+            if($0 !~ / type=(file|dir|link)( |$)/) {
+              print "[FAIL] Unsupported mtree entry: " $1 > "/dev/stderr"; exit 2
+            }
             $1="./" path;
             if($0 ~ / type=file( |$)/) $0=$0 " contents=" ENVIRON["P5_MTREE_CONTENTS"] "/" original;
             print $0 " time=0 nlink=1";

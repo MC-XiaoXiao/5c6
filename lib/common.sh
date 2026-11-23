@@ -11,13 +11,21 @@ p5_macos_env
 P5_ARCH=$(p5_host_arch)
 if [ "$(uname -s)" = Darwin ]; then P5_TOOLS="$P5_ROOT/bin/macos"; else P5_TOOLS="$P5_ROOT/bin/linux/$P5_ARCH"; fi
 P5_NATIVE=${P5_NATIVE:-"$P5_TOOLS/p5-native"}
-p5_fail() { printf '[FAIL] %s\n' "$*" >&2; return 2; }
+p5_fail() { P5_LOG_LEVEL=FAIL p5_log "${FUNCNAME[1]:-main}: $*"; return 2; }
 p5_log() { printf '[%s] [%s] %s\n' "$(date '+%Y-%m-%dT%H:%M:%S%z')" "${P5_LOG_LEVEL:-STEP}" "$*" >&2; }
+p5_restore_version() {
+    local host=$1
+    # A forwarding script can print the patched version and run the NOR host.
+    if [ "$(uname -s)" = Darwin ]; then
+        case "$(LC_ALL=C file -Lb "$host")" in
+            *Mach-O*executable*) ;;
+            *) p5_fail "Expected a native macOS restore executable: $host"; return 2 ;;
+        esac
+    fi
+    p5_run_timeout 15 "$(dirname -- "$host")" "$host" --version
+}
 p5_native_ready() {
-    local source rebuild=no
-    [ -x "$P5_NATIVE" ] || rebuild=yes
-    for source in "$P5_ROOT"/src/native/*.[ch] "$P5_ROOT/src/native/build.sh"; do [ ! "$source" -nt "$P5_NATIVE" ] || rebuild=yes; done
-    if [ "$rebuild" = yes ]; then bash "$P5_ROOT/src/native/build.sh" "$P5_NATIVE" || return $?; fi
+    p5_native_current "$P5_NATIVE" "$P5_ROOT" || bash "$P5_ROOT/src/native/build.sh" "$P5_NATIVE"
 }
 p5_native() { p5_native_ready || return $?; "$P5_NATIVE" "$@"; }
 p5_sha() { openssl dgst -sha256 -r "$1" | awk '{print $1}'; }

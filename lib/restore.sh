@@ -32,7 +32,9 @@ p5_reset_session() {
     local out=$1 retry=$2 components=$3 allowed path rel sources key source
     [ ! -L "$out" ] || { p5_fail 'Session output is a symlink'; return 2; }
     [ -e "$out" ] || return 0
-    [ "$retry" = yes ] && [ -d "$out" ] && [ ! -e "$out/restore.json" ] || { p5_fail "Session exists: $out"; return 2; }
+    [ -d "$out" ] || { p5_fail "Session path is not a directory: $out"; return 2; }
+    [ ! -e "$out/restore.json" ] || { p5_fail "Completed session exists: $out. Choose another output directory."; return 2; }
+    [ "$retry" = yes ] || { p5_fail "Incomplete session exists: $out. Retry prepare with --retry-incomplete."; return 2; }
     for key in bundle rootfs-hfs ramdisk-hfs ramdisk-template ibec-raw baseband-firmware baseband-source wifi-firmware-dir; do
         source=$(p5_get "$key"); [ -n "$source" ] || continue
         case "$(p5_abs "$source")" in "$out"|"$out"/*) p5_fail 'Source is inside incomplete output'; return 2 ;; esac
@@ -41,7 +43,7 @@ p5_reset_session() {
     while IFS= read -r -d '' path; do
         rel=${path#"$out/"}
         [ ! -L "$path" ] || { p5_fail "Unknown symlink retained: $path"; return 2; }
-        if [ -d "$path" ]; then printf '%s' "$allowed"|jq -e --arg rel "$rel/" 'any(startswith($rel))' >/dev/null || return 2;
+        if [ -d "$path" ]; then printf '%s' "$allowed"|jq -e --arg rel "$rel/" 'any(startswith($rel))' >/dev/null || { p5_fail "Unknown directory retained: $path"; return 2; };
         else printf '%s' "$allowed"|jq -e --arg rel "$rel" 'index($rel)' >/dev/null || { p5_fail "Unknown file retained: $path"; return 2; }; fi
     done < <(find "$out" -mindepth 1 -print0)
     rm -rf -- "$out"
@@ -71,7 +73,8 @@ p5_restore_prepare() {
     size=$(($(p5_size "$original_root")+128*1048576)); ramdisk=$(($(p5_size "$original_ram")+8*1048576)); [ "$ramdisk" -ge 41943040 ] || ramdisk=41943040
     mkdir -p "$(dirname -- "$out")"
     local free; free=$(df -Pk "$(dirname -- "$out")"|awk 'NR==2{print $4}'); [ "$((free*1024))" -ge "$((3*size+3*ramdisk+256*1048576))" ] || { p5_fail 'Insufficient space for HFS, DMG and IPSW copies; choose --work on a larger disk'; return 2; }
-    p5_reset_session "$out" "$(p5_get retry-incomplete no)" "$components"; mkdir "$out"
+    p5_reset_session "$out" "$(p5_get retry-incomplete no)" "$components" || return $?
+    mkdir "$out" || return $?
     p5_temp; temp="$P5_TMP/restore-prepare"; root="$temp/root"; mkdir -p "$root"
     p5_log 'Read original RootFS binaries and configuration'
     # Mandatory originals include every consumed source binary. New runtime paths are optional.
@@ -218,7 +221,7 @@ p5_restore_boot() {
 p5_restore_host_check() {
     local host=$1 native=${2:-false} version
     [ -x "$host" ] || { p5_fail 'Restore host is missing'; return 2; }
-    version=$(p5_run_timeout 15 "$(dirname -- "$host")" "$host" --version) || return $?
+    version=$(p5_restore_version "$host") || return $?
     if [ "$native" = true ]; then
         [[ "$version" = *native6-5c-bb-native-v2* ]] || { p5_fail 'Rebuild the native BasebandData host with nonce-bound ticket caching (v2)'; return 2; }
     else
@@ -298,7 +301,10 @@ p5_restore_install() {
     p5_restore_flash "$dir" "$ecid" yes yes "$host"|jq '.+{after_restore:"Enter physical DFU, then run tool.sh boot with the matching workspace."}'
 }
 if [ "${BASH_SOURCE[0]}" = "$0" ]; then
-    set -euo pipefail; COMMAND=${1:-help}; [ "$#" -eq 0 ] || shift; p5_args "$@"
+    set -Eeu -o pipefail
+    exec 8>&2
+    trap 'printf "[FAIL] %s:%s (exit %s): %s\n" "${BASH_SOURCE[0]}" "$LINENO" "$?" "$BASH_COMMAND" >&8' ERR
+    COMMAND=${1:-help}; [ "$#" -eq 0 ] || shift; p5_args "$@"
     BINS=$(p5_get tools-dir "$P5_TOOLS"); if [ -n "$(p5_get kit)" ]; then BINS="$(p5_get kit)/bin/linux/$P5_ARCH"; fi
     BINS=$(p5_abs "$BINS")
     SESSION=$(p5_get session); [ -z "$SESSION" ] || SESSION=$(p5_abs "$SESSION")
@@ -306,7 +312,10 @@ if [ "${BASH_SOURCE[0]}" = "$0" ]; then
     if [ "$COMMAND" = prepare ] && [ -n "$(p5_get out)" ]; then p5_output_temp "$(p5_get out)"; else p5_temp; fi
     RESULT="$P5_TMP/result.json"
     case "$COMMAND" in help|--help) printf 'Usage: restore.sh prepare|verify|boot|flash|install [options]\n'; exit 0 ;; esac
-    if [ "$EXECUTE" = yes ]; then [ "$((ECID))" -gt 0 ] || exit 2; p5_device_lock "$(p5_get lock "$HOME/.cache/project5c-native6-device.lock")"; fi
+    if [ "$EXECUTE" = yes ]; then
+        [ "$((ECID))" -gt 0 ] || { p5_fail 'Execution requires a positive device ECID'; exit 2; }
+        p5_device_lock "$(p5_get lock "$HOME/.cache/project5c-native6-device.lock")"
+    fi
     case "$COMMAND" in
         prepare) if [ -n "$(p5_get baseband-ecid)" ]; then P5_ARG_baseband_ecid=$((P5_ARG_baseband_ecid)); fi; p5_restore_prepare "$BINS" > "$RESULT" ;;
         verify) p5_required session; REPORT=$(p5_restore_session "$SESSION"); jq -n --arg target "$(printf '%s' "$REPORT"|jq -r .target)" '{passed:true,target:$target,device_accessed:false}' > "$RESULT" ;;

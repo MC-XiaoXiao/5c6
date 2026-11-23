@@ -8,20 +8,59 @@ OPERATION=${3:-menu}
 case "$MODE" in runtime|build) ;; *) printf 'Unknown dependency mode: %s\n' "$MODE" >&2; exit 2 ;; esac
 packages=()
 manager=
+p5_runtime_packages() {
+    local root binary command formula pair
+    root=$(CDPATH= cd -- "$P5_MACOS_DEPS/../.." && pwd -P) || return $?
+    binary=${P5_NATIVE:-"$root/bin/macos/p5-native"}
+    for command in unzip zip xxd script; do
+        command -v "$command" >/dev/null || { printf 'Missing system command: %s\n' "$command" >&2; return 2; }
+    done
+    for pair in jq:jq openssl:openssl@3 curl:curl bsdtar:libarchive plistutil:libplist flock:flock \
+                idevice_id:libimobiledevice xmllint:libxml2 gtimeout:coreutils; do
+        command=${pair%:*}; formula=${pair#*:}
+        command -v "$command" >/dev/null || packages+=("$formula")
+    done
+    if p5_native_current "$binary" "$root"; then return 0; fi
+    needs_compiler=yes
+    p5_build_env || return $?
+    for pair in 'libplist-2.0 >= 2.3:libplist' 'openssl:openssl@3' 'libxml-2.0:libxml2'; do
+        if ! pkg-config --exists "${pair%:*}" >/dev/null 2>&1; then packages+=("${pair#*:}"); fi
+    done
+    command -v pkg-config >/dev/null || packages+=(pkgconf)
+}
 case "$(uname -s)" in
     Darwin)
+        method=$(p5_macos_method) || exit $?
         p5_macos_env
+        needs_compiler=yes
+        if [ "$MODE" = runtime ]; then
+            needs_compiler=no
+            p5_runtime_packages
+        fi
+        if [ "$needs_compiler" = yes ] && { ! xcrun --find clang >/dev/null 2>&1 || ! xcrun --sdk macosx --show-sdk-path >/dev/null 2>&1; }; then
+            printf 'Install Apple Command Line Tools with: xcode-select --install\n' >&2; exit 2
+        fi
+        if [ "$MODE" = runtime ] && [ -z "${packages[0]+yes}" ]; then exit 0; fi
+        if [ "$method" = source ]; then
+            # jq, timeout and flock have standalone recipes. Other packages
+            # share headers and libraries in the isolated build prefix.
+            if [ "$MODE" = runtime ] && [ -n "${packages[0]+yes}" ]; then
+                standalone=yes
+                for package in "${packages[@]}"; do
+                    case "$package" in jq|coreutils|flock) ;; *) standalone=no ;; esac
+                done
+                if [ "$standalone" = yes ]; then exec bash "$P5_MACOS_DEPS/install.sh" runtime-tools "${packages[@]}"; fi
+            fi
+            exec bash "$P5_MACOS_DEPS/install.sh" "$MODE"
+        fi
         if [ -z "${P5_BREW:-}" ]; then
             printf 'Install Homebrew from https://brew.sh, then run the tool again.\n' >&2
             exit 2
         fi
         manager=brew
-        packages=(jq libarchive libplist openssl@3 curl libxml2 pkgconf coreutils flock libimobiledevice)
-        if ! xcrun --find clang >/dev/null 2>&1 || ! xcrun --sdk macosx --show-sdk-path >/dev/null 2>&1; then
-            printf 'Install Apple Command Line Tools with: xcode-select --install\n' >&2; exit 2
-        fi
         if [ "$MODE" = build ]; then
-            packages+=(git cmake autoconf automake libtool pkgconf openssl@3 zlib libimobiledevice libirecovery libimobiledevice-glue libtatsu libusbmuxd libplist libzip curl libpng bzip2)
+            packages=(jq libplist openssl@3 libxml2 pkgconf coreutils flock libimobiledevice git cmake autoconf automake libtool zlib libirecovery libimobiledevice-glue libtatsu libusbmuxd libzip curl libpng bzip2)
+            command -v bsdtar >/dev/null || packages+=(libarchive)
         fi ;;
     Linux)
         distro=; family=
@@ -113,7 +152,13 @@ for package in ${packages[@]+"${packages[@]}"}; do
     checked="$checked$package "
     installed "$package" || missing+=("$package")
 done
-[ -n "${missing[0]+yes}" ] || exit 0
+if [ -z "${missing[0]+yes}" ]; then
+    if [ "$manager" = brew ] && [ "$MODE" = runtime ] && [ -n "${packages[0]+yes}" ]; then
+        printf 'Installed formulae do not provide the required commands or development files: %s\n' "${packages[*]}" >&2
+        exit 2
+    fi
+    exit 0
+fi
 printf 'Missing or outdated %s dependencies (%s):' "$MODE" "$manager" >&2
 printf ' %s' ${missing[@]+"${missing[@]}"} >&2
 printf '\n' >&2
@@ -140,7 +185,13 @@ case "$manager" in
         done
         [ -z "${fresh[0]+yes}" ] || "$P5_BREW" install ${fresh[@]+"${fresh[@]}"}
         [ -z "${upgrade[0]+yes}" ] || "$P5_BREW" upgrade ${upgrade[@]+"${upgrade[@]}"}
-        for package in ${missing[@]+"${missing[@]}"}; do
-            installed "$package" || { printf 'Dependency remains unavailable: %s\n' "$package" >&2; exit 2; }
-        done ;;
+        if [ "$MODE" = runtime ]; then
+            packages=()
+            p5_runtime_packages
+            [ -z "${packages[0]+yes}" ] || { printf 'Runtime dependencies remain unavailable: %s\n' "${packages[*]}" >&2; exit 2; }
+        else
+            for package in ${missing[@]+"${missing[@]}"}; do
+                installed "$package" || { printf 'Dependency remains unavailable: %s\n' "$package" >&2; exit 2; }
+            done
+        fi ;;
 esac
