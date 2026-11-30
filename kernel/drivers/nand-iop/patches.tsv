@@ -1,0 +1,2 @@
+# stage	profile	input_sha256	patch	output_sha256
+port	*	6a40891042f2a7de844124f8a07fa872a9f749b2f23c0cc696c0d5b408c0cce7	code.patch	-

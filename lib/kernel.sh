@@ -97,7 +97,7 @@ p5_kernel_patch() {
     IFS=$'\t' read -r stage profile sha patch wanted <<< "$row"
     patch=$(p5_relative "$directory" "$patch") || return $?
     p5_bspatch "$input" "$patch" "$output" || return $?
-    [ "$(p5_sha "$output")" = "$wanted" ] || { p5_fail "Driver patch output differs: $directory"; return 2; }
+    [ "$wanted" = '-' ] || [ "$(p5_sha "$output")" = "$wanted" ] || { p5_fail "Driver patch output differs: $directory"; return 2; }
 }
 p5_kernel_config() {
     local directory=$1 name=$2 profile=$3 board=$4 candidate

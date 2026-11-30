@@ -5,6 +5,7 @@ wifi-shim	com.apple.driver.AppleBCMWLANBusInterfaceHSICShim
 wifi	com.apple.driver.AppleBCMWLANBusInterfaceHSIC
 i2c	com.apple.driver.AppleS5L8940XI2C
 volume	com.apple.driver.LightweightVolumeManager
+nand-iop	com.apple.driver.IOP_s5l8950xiop_firmware
 gyro	com.apple.driver.AppleEmbeddedGyro
 tristar	com.apple.driver.AppleTriStar
 wifi-device	com.apple.driver.AppleBCMWLANHSICDevice
