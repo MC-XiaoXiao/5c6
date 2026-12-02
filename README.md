@@ -63,19 +63,19 @@ Common commands:
 ./tool.sh prepare --version 6.1.4 --source-ipsw '/path/to/source.ipsw'
 
 # Flash prepared firmware (use the same version and build options; erases data)
-./tool.sh flash --version 6.1.3 --execute --erase
+./tool.sh flash --version 6.1.3 --erase
 
 # Restore only the OS, with baseband support disabled (use a separate workspace)
-./tool.sh flash --version 6.1.4 --no-baseband --execute --erase
+./tool.sh flash --version 6.1.4 --no-baseband --erase
 
 # Boot after entering DFU
-./tool.sh boot --execute
+./tool.sh boot
 
 # Show all options
 ./tool.sh --help
 ```
 
-Without `--execute`, `flash` and `boot` only show a preview.
+`boot` executes directly. `flash` requires `--erase` and erases system and data.
 
 ## Credits
 

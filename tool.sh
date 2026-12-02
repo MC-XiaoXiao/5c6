@@ -28,7 +28,6 @@ if [ "$(uname -s)" = Darwin ]; then
 else
     HOST_TOOLS="$ROOT/bin/linux/$HOST_ARCH"
 fi
-EXECUTE=no
 ERASE=no
 ROOTFS=
 RAMDISK=
@@ -62,11 +61,11 @@ Usage: ./tool.sh [menu|prepare|flash|boot|diagnose] [options]
   --rootfs-hfs PATH --ramdisk-hfs PATH --ramdisk-template PATH --ibec-raw PATH
                              Optional pre-extracted image inputs
   --donor-inputs PATH         Optional pre-extracted matching donor directory
-  --execute                   Perform USB operations; otherwise preview
-  --erase                     Required with --execute for flash
+  --erase                     Required for flash (erases system and data)
   --ecid HEX                  Required for diagnose: expected device ECID
   --diagnostic-seconds N       USB syslog capture duration, 1..300 (default: 60)
 Model and ECID are read from the connected device. No device, no menu.
+boot executes directly; flash requires --erase.
 By default, idevicerestore signs and transfers modem firmware through
 the same iOS 6 restore ramdisk. NOR flashing remains disabled.
 No normal iOS boot is required. Enter DFU for the ordinary restore boot.
@@ -79,7 +78,6 @@ fi
 while [ "$#" -gt 0 ]; do
     case "$1" in
         --download) DOWNLOAD=yes; shift; continue ;;
-        --execute) EXECUTE=yes; shift; continue ;;
         --erase) ERASE=yes; shift; continue ;;
         --baseband) BASEBAND_DISABLED=no; shift; continue ;;
         --no-baseband) BASEBAND_DISABLED=yes; shift; continue ;;
@@ -254,20 +252,17 @@ run_device_operation() {
     return "$status"
 }
 flash_device() {
-    if [ "$EXECUTE" = yes ] && [ "$ERASE" != yes ]; then fail 'Flash requires --execute --erase'; return 2; fi
-    if [ "$EXECUTE" = yes ]; then ready_for_usb || return $?; fi
+    [ "$ERASE" = yes ] || { fail 'Flash requires --erase'; return 2; }
+    ready_for_usb || return $?
     prepare_firmware || return $?
     ensure_tools || return $?
-    local args=(--session "$WORK/session" --ecid "$ECID" --tools-dir "$HOST_TOOLS" --idevicerestore "$HOST_TOOLS/idevicerestore")
-    if [ "$EXECUTE" = yes ]; then args+=(--execute --erase); fi
+    local args=(--session "$WORK/session" --ecid "$ECID" --tools-dir "$HOST_TOOLS" --idevicerestore "$HOST_TOOLS/idevicerestore" --execute --erase)
     # The install backend boots the restore ramdisk, waits for restored, and flashes.
     run_device_operation "$LIB/restore.sh" install ${args[@]+"${args[@]}"} || return $?
-    if [ "$EXECUTE" = yes ]; then
-        bash "$LIB/boot.sh" record --state "$ROOT/runtime/devices" --work "$WORK" --model "$MODEL" --ecid "$ECID" || return $?
-        MODE='Awaiting manual DFU'
-        printf '\nFlash complete. Keep the USB cable connected and manually enter physical DFU.\n'
-        printf 'Then select Tethered boot in the menu, or run ./tool.sh boot --execute.\n'
-    fi
+    bash "$LIB/boot.sh" record --state "$ROOT/runtime/devices" --work "$WORK" --model "$MODEL" --ecid "$ECID" || return $?
+    MODE='Awaiting manual DFU'
+    printf '\nFlash complete. Keep the USB cable connected and manually enter physical DFU.\n'
+    printf 'Then select Tethered boot in the menu, or run ./tool.sh boot.\n'
 }
 tethered_boot() {
     validate || return $?
@@ -275,7 +270,7 @@ tethered_boot() {
     local boot_work
     # Both entry points refresh identity here, immediately before resolving the
     # installed bundle. Only the menu may prompt for manual DFU entry.
-    if [ "$EXECUTE" = yes ]; then ready_for_usb || return $?; fi
+    ready_for_usb || return $?
     local state_args=(resolve --state "$ROOT/runtime/devices" --model "$MODEL" --ecid "$ECID")
     if [ -n "$BOOT_WORK" ]; then state_args+=(--work "$BOOT_WORK"); fi
     boot_work=$(bash "$LIB/boot.sh" ${state_args[@]+"${state_args[@]}"}) || return $?
@@ -285,8 +280,7 @@ tethered_boot() {
         bash "$LIB/setup.sh" fetch --out "$HOST_TOOLS" || return $?
     }
     bash "$LIB/setup.sh" check --out "$HOST_TOOLS" --scope boot >/dev/null || return $?
-    local args=(--bundle "$WORK/bundle" --ecid "$ECID" --tools-dir "$HOST_TOOLS")
-    if [ "$EXECUTE" = yes ]; then args+=(--execute); fi
+    local args=(--bundle "$WORK/bundle" --ecid "$ECID" --tools-dir "$HOST_TOOLS" --execute)
     # Boot the installed OS from its matching patch bundle, without a restore ramdisk.
     run_device_operation "$LIB/patches.sh" ramboot ${args[@]+"${args[@]}"}
 }
@@ -385,20 +379,19 @@ menu() {
                 if [ "$CHOICE" = 0 ]; then
                     ask 'Type ERASE to erase system and data' CANCEL || return 0
                     if [ "$REPLY" = ERASE ]; then
-                        EXECUTE=yes; ERASE=yes
+                        ERASE=yes
                         if flash_device; then
-                            EXECUTE=no; ERASE=no
+                            ERASE=no
                             # Wait for an explicit operation before looking for the device again.
                             continue
                         fi
-                        EXECUTE=no; ERASE=no; MODE=Unavailable
+                        ERASE=no; MODE=Unavailable
                         continue
                     fi
                 fi ;;
             1)
-                EXECUTE=yes
-                if tethered_boot; then EXECUTE=no
-                else EXECUTE=no; MODE=Unavailable; continue; fi ;;
+                if tethered_boot; then :
+                else MODE=Unavailable; continue; fi ;;
         esac
         detect_device || :
     done
@@ -412,14 +405,8 @@ esac
 if [ "$ERASE" = yes ] && [ "$COMMAND" != flash ]; then
     fail '--erase applies only to flash'; exit 2
 fi
-if [ "$COMMAND" = prepare ] || [ "$COMMAND" = diagnose ]; then
-    [ "$EXECUTE" = no ] || { fail "$COMMAND does not accept --execute"; exit 2; }
-fi
-if [ "$ERASE" = yes ] && [ "$EXECUTE" = no ]; then
-    fail '--erase requires --execute'; exit 2
-fi
-if [ "$COMMAND" = flash ] && [ "$EXECUTE" = yes ] && [ "$ERASE" != yes ]; then
-    fail 'Flash requires --execute --erase'; exit 2
+if [ "$COMMAND" = flash ] && [ "$ERASE" != yes ]; then
+    fail 'Flash requires --erase'; exit 2
 fi
 if [ "$COMMAND" != diagnose ] && { [ -n "$DIAGNOSTIC_ECID" ] || [ "$DIAGNOSTIC_SECONDS" != 60 ]; }; then
     fail '--ecid and --diagnostic-seconds apply only to diagnose'; exit 2
