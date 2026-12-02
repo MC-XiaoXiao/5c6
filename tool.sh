@@ -20,6 +20,8 @@ BASEBAND_DISABLED=no
 WORK="$ROOT/runtime"
 WORK_EXPLICIT=no
 BOOT_WORK=
+DIAGNOSTIC_ECID=
+DIAGNOSTIC_SECONDS=60
 HOST_ARCH=$(p5_host_arch)
 if [ "$(uname -s)" = Darwin ]; then
     HOST_TOOLS="$ROOT/bin/macos"
@@ -41,7 +43,7 @@ fail() { printf 'Error: %s\n' "$*" >&2; return 2; }
 usage() {
     cat <<'EOF'
 iPhone 5c iOS 6 Tool
-Usage: ./tool.sh [menu|prepare|flash|boot] [options]
+Usage: ./tool.sh [menu|prepare|flash|boot|diagnose] [options]
   --version 6.1.3|6.1.4        Prepare/flash; default: 6.1.3 (613/614 also accepted)
   --activation hacktivate|none Default: hacktivate
   --jailbreak yes|no          Default: yes
@@ -62,6 +64,8 @@ Usage: ./tool.sh [menu|prepare|flash|boot] [options]
   --donor-inputs PATH         Optional pre-extracted matching donor directory
   --execute                   Perform USB operations; otherwise preview
   --erase                     Required with --execute for flash
+  --ecid HEX                  Required for diagnose: expected device ECID
+  --diagnostic-seconds N       USB syslog capture duration, 1..300 (default: 60)
 Model and ECID are read from the connected device. No device, no menu.
 By default, idevicerestore signs and transfers modem firmware through
 the same iOS 6 restore ramdisk. NOR flashing remains disabled.
@@ -92,6 +96,7 @@ while [ "$#" -gt 0 ]; do
         --profile) PROFILE=$2 ;; --extras) EXTRAS=$2 ;;
         --wifi-firmware-dir) WIFI_FIRMWARE_DIR=$2 ;; --baseband-firmware) BASEBAND_FIRMWARE=$2 ;;
         --baseband-query) BASEBAND_QUERY=$2 ;;
+        --ecid) DIAGNOSTIC_ECID=$2 ;; --diagnostic-seconds) DIAGNOSTIC_SECONDS=$2 ;;
         *) fail "Unknown option: $1"; exit 2 ;;
     esac
     shift 2
@@ -250,8 +255,8 @@ run_device_operation() {
 }
 flash_device() {
     if [ "$EXECUTE" = yes ] && [ "$ERASE" != yes ]; then fail 'Flash requires --execute --erase'; return 2; fi
+    if [ "$EXECUTE" = yes ]; then ready_for_usb || return $?; fi
     prepare_firmware || return $?
-    if [ "$EXECUTE" = yes ] && [ "$MODE" != DFU ]; then fail "Enter physical DFU before flashing"; return 2; fi
     ensure_tools || return $?
     local args=(--session "$WORK/session" --ecid "$ECID" --tools-dir "$HOST_TOOLS" --idevicerestore "$HOST_TOOLS/idevicerestore")
     if [ "$EXECUTE" = yes ]; then args+=(--execute --erase); fi
@@ -266,9 +271,11 @@ flash_device() {
 }
 tethered_boot() {
     validate || return $?
-    if [ "$EXECUTE" = yes ] && [ "$MODE" != DFU ]; then fail "Enter physical DFU before tethered boot"; return 2; fi
     [ "$ERASE" = no ] || { fail '--erase applies only to flash'; return 2; }
     local boot_work
+    # Both entry points refresh identity here, immediately before resolving the
+    # installed bundle. Only the menu may prompt for manual DFU entry.
+    if [ "$EXECUTE" = yes ]; then ready_for_usb || return $?; fi
     local state_args=(resolve --state "$ROOT/runtime/devices" --model "$MODEL" --ecid "$ECID")
     if [ -n "$BOOT_WORK" ]; then state_args+=(--work "$BOOT_WORK"); fi
     boot_work=$(bash "$LIB/boot.sh" ${state_args[@]+"${state_args[@]}"}) || return $?
@@ -285,7 +292,9 @@ tethered_boot() {
 }
 ask() { printf '%s [%s]: ' "$1" "$2"; IFS= read -r REPLY || return 1; REPLY=${REPLY:-$2}; }
 ready_for_usb() {
-    if [ "$MODE" != DFU ]; then
+    local interactive=no
+    [ "$COMMAND" != menu ] || interactive=yes
+    if [ "$MODE" != DFU ] && [ "$interactive" = yes ]; then
         printf "Enter physical DFU on the connected iPhone 5c.\n"
         ask "Press Enter when ready" READY || return $?
     fi
@@ -330,7 +339,7 @@ firmware_choices() {
                    130) continue ;;
                    *) continue ;;
                esac
-               WORK=$REPLY; WORK_EXPLICIT=yes
+               WORK=$REPLY; WORK_EXPLICIT=yes; BOOT_WORK=$REPLY
                printf 'Workspace: %s\n' "$WORK" ;;
             *) return 1 ;;
         esac
@@ -376,24 +385,20 @@ menu() {
                 if [ "$CHOICE" = 0 ]; then
                     ask 'Type ERASE to erase system and data' CANCEL || return 0
                     if [ "$REPLY" = ERASE ]; then
-                        if ready_for_usb; then
-                            EXECUTE=yes; ERASE=yes
-                            if flash_device; then
-                                EXECUTE=no; ERASE=no
-                                # Wait for an explicit operation before looking for the device again.
-                                continue
-                            fi
-                            EXECUTE=no; ERASE=no; MODE=Unavailable
+                        EXECUTE=yes; ERASE=yes
+                        if flash_device; then
+                            EXECUTE=no; ERASE=no
+                            # Wait for an explicit operation before looking for the device again.
                             continue
-                        else continue; fi
+                        fi
+                        EXECUTE=no; ERASE=no; MODE=Unavailable
+                        continue
                     fi
                 fi ;;
             1)
-                if ready_for_usb; then
-                    EXECUTE=yes; ERASE=no
-                    if tethered_boot; then EXECUTE=no
-                    else EXECUTE=no; MODE=Unavailable; continue; fi
-                else continue; fi ;;
+                EXECUTE=yes
+                if tethered_boot; then EXECUTE=no
+                else EXECUTE=no; MODE=Unavailable; continue; fi ;;
         esac
         detect_device || :
     done
@@ -401,14 +406,23 @@ menu() {
 
 case "$COMMAND" in
     help|--help|-h) usage; exit 0 ;;
-    menu|prepare|flash|boot) ;;
+    menu|prepare|flash|boot|diagnose) ;;
     *) fail "Unknown command: $COMMAND"; exit 2 ;;
 esac
-if [ "$COMMAND" = prepare ] && { [ "$EXECUTE" = yes ] || [ "$ERASE" = yes ]; }; then
-    fail 'prepare only generates firmware; use flash --execute --erase to install it'; exit 2
+if [ "$ERASE" = yes ] && [ "$COMMAND" != flash ]; then
+    fail '--erase applies only to flash'; exit 2
+fi
+if [ "$COMMAND" = prepare ] || [ "$COMMAND" = diagnose ]; then
+    [ "$EXECUTE" = no ] || { fail "$COMMAND does not accept --execute"; exit 2; }
 fi
 if [ "$ERASE" = yes ] && [ "$EXECUTE" = no ]; then
     fail '--erase requires --execute'; exit 2
+fi
+if [ "$COMMAND" = flash ] && [ "$EXECUTE" = yes ] && [ "$ERASE" != yes ]; then
+    fail 'Flash requires --execute --erase'; exit 2
+fi
+if [ "$COMMAND" != diagnose ] && { [ -n "$DIAGNOSTIC_ECID" ] || [ "$DIAGNOSTIC_SECONDS" != 60 ]; }; then
+    fail '--ecid and --diagnostic-seconds apply only to diagnose'; exit 2
 fi
 # Keep stdin attached to the terminal for menus and sudo. Only output is teed.
 mkdir -p "$ROOT/runtime/logs"
@@ -428,6 +442,9 @@ finish_log() {
     trap '' HUP INT TERM
     if [ -n "$DEVICE_PID" ]; then
         p5_stop_tree "$DEVICE_PID"
+        # Reap the operation before closing the log; Bash 3.2 may otherwise
+        # print its delayed job notification after stdout/stderr are restored.
+        wait "$DEVICE_PID" 2>/dev/null || :
         DEVICE_PID=''
     fi
     if [ "$status" -eq 0 ]; then
@@ -447,6 +464,10 @@ trap 'exit 143' TERM
 trap 'exit 129' HUP
 progress "Start $COMMAND. Run log: $RUN_LOG"
 progress "Tool diagnostics: $P5_TOOL_LOG_DIR"
+if [ "$COMMAND" = diagnose ]; then
+    run_device_operation "$LIB/diagnose.sh" --tools-dir "$HOST_TOOLS" --ecid "$DIAGNOSTIC_ECID" --seconds "$DIAGNOSTIC_SECONDS"
+    exit $?
+fi
 progress "Check host dependencies"
 p5_macos_env
 bash "$ROOT/lib/deps.sh" runtime "$HOST_TOOLS" "$COMMAND"

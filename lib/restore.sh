@@ -231,7 +231,7 @@ p5_restore_host_check() {
 p5_restore_archive() {
     local dir=$1 name previous=no history="$1/restore-history" archive
     # Preserve both complete and interrupted attempts before reusing a session.
-    for name in restore.log restore-debug.log result.json; do
+    for name in restore.log restore-debug.log restored-probe.log result.json; do
         [ ! -L "$dir/$name" ] || { p5_fail "Restore output is a symlink: $dir/$name"; return 2; }
         [ -e "$dir/$name" ] || continue
         [ -f "$dir/$name" ] || { p5_fail "Restore output is not a regular file: $dir/$name"; return 2; }
@@ -241,7 +241,7 @@ p5_restore_archive() {
     [ ! -L "$history" ] && { [ ! -e "$history" ] || [ -d "$history" ]; } || { p5_fail "Invalid restore history directory: $history"; return 2; }
     mkdir -p "$history" || { p5_fail "Cannot create restore history: $history"; return 2; }
     archive=$(mktemp -d "$history/attempt-$(date -u '+%Y%m%dT%H%M%SZ').XXXXXX") || { p5_fail "Cannot create restore archive in $history"; return 2; }
-    for name in restore.log restore-debug.log result.json; do
+    for name in restore.log restore-debug.log restored-probe.log result.json; do
         [ ! -e "$dir/$name" ] || mv -- "$dir/$name" "$archive/$name" || { p5_fail "Cannot archive $dir/$name in $archive"; return 2; }
     done
     p5_log "Previous restore output preserved in $archive"
@@ -279,8 +279,52 @@ p5_restore_flash() {
     [ "$finished" = true ] || { p5_fail 'Restore did not report final success; inspect restore.log and result.json'; return 2; }
     cat "$dir/result.json"
 }
+p5_restored_host_diagnostics() {
+    local bins=$1 log=$2 daemons count
+    [ "$(uname -s)" = Linux ] || return 0
+    daemons=$(p5_run_timeout 2 "$bins" ps -C usbmuxd -o pid=,user=,args= 2>> "$log") || daemons=''
+    printf '\n--- usbmuxd processes ---\n%s\n' "$daemons" >> "$log"
+    count=$(printf '%s\n' "$daemons"|awk 'NF {n++} END {print n+0}')
+    if [ "$count" -gt 1 ]; then
+        P5_LOG_LEVEL=WARN p5_log 'Multiple usbmuxd processes are running; a stale instance may hold the USB interface while another owns /var/run/usbmuxd. Keep one daemon and restart the system service before retrying.'
+    fi
+    if command -v journalctl >/dev/null; then
+        printf '\n--- usbmuxd service journal ---\n' >> "$log"
+        p5_run_timeout 3 "$bins" journalctl -u usbmuxd.service -n 20 --no-pager >> "$log" 2>&1 || :
+    fi
+}
+p5_wait_restored() {
+    local dir=$1 bins=$2 ecid=$3 target=$4 seconds=$5 start now remaining limit next_log=0 fields
+    p5_native_ready || return $?
+    : > "$dir/restored-probe.log" || return $?
+    start=$(date +%s)
+    p5_log "Wait for matching restored (maximum $seconds seconds)"
+    while :; do
+        now=$(date +%s); remaining=$((seconds-now+start))
+        [ "$remaining" -gt 0 ] || break
+        limit=$remaining; [ "$limit" -le 5 ] || limit=5
+        printf '\n--- restored probe at %s ---\n' "$(date '+%Y-%m-%dT%H:%M:%S%z')" >> "$dir/restored-probe.log"
+        if p5_run_timeout "$limit" "$bins" "$P5_NATIVE" restored-probe "$((ecid))" "$target" >> "$dir/restored-probe.log" 2>&1; then
+            p5_log 'Matching restored is ready'
+            return 0
+        fi
+        now=$(date +%s)
+        if [ "$((now-start))" -ge "$next_log" ]; then
+            p5_log "Restore environment is not ready ($((now-start))/${seconds}s); diagnostics: $dir/restored-probe.log"
+            next_log=$((now-start+10))
+        fi
+        [ "$((now-start))" -lt "$seconds" ] || break
+        sleep 1 || return $?
+    done
+    if fields=$(p5_recovery_fields "$bins" 2 "$ecid" 2>> "$dir/restored-probe.log"); then
+        printf '%s\n' "$fields" >> "$dir/restored-probe.log"
+        p5_log "Device after restore boot: $(printf '%s' "$fields"|jq -c '{ECID,MODE,SRTG,IBFL}')"
+    fi
+    p5_restored_host_diagnostics "$bins" "$dir/restored-probe.log"
+    p5_fail "Restore environment did not become ready; no flash started. Inspect $dir/restored-probe.log"
+}
 p5_restore_install() {
-    local dir=$1 bins=$2 ecid=$3 execute=$4 erase=$5 host=$6 seconds=$7 boot flash report target start now
+    local dir=$1 bins=$2 ecid=$3 execute=$4 erase=$5 host=$6 seconds=$7 boot flash report target
     [ "$seconds" -ge 1 ] && [ "$seconds" -le 300 ] || return 2
     if [ "$execute" != yes ]; then
         p5_restore_session "$dir" >/dev/null || return $?
@@ -296,8 +340,7 @@ p5_restore_install() {
     if printf '%s' "$report"|jq -e '.baseband_native==true' >/dev/null; then p5_native_bb_verify "$dir" "$report" "$bins" yes || return $?; fi
     p5_restore_archive "$dir" || return $?
     p5_restore_boot "$dir" "$bins" "$ecid" yes >/dev/null || return $?
-    start=$(date +%s); p5_log "Wait for matching restored (maximum $seconds seconds)"
-    while ! p5_native restored-probe "$((ecid))" "$target" >/dev/null 2>&1; do now=$(date +%s); [ "$((now-start))" -lt "$seconds" ] || { p5_fail 'Restore environment did not become ready; no flash started'; return 2; }; sleep 1; done
+    p5_wait_restored "$dir" "$bins" "$ecid" "$target" "$seconds" || return $?
     p5_restore_flash "$dir" "$ecid" yes yes "$host"|jq '.+{after_restore:"Enter physical DFU, then run tool.sh boot with the matching workspace."}'
 }
 if [ "${BASH_SOURCE[0]}" = "$0" ]; then

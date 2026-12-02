@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 source "$(dirname -- "${BASH_SOURCE[0]}")/firmware.sh"
 source "$P5_LIB/kernel.sh"
+source "$P5_LIB/bootcheck.sh"
 p5_ioreg_recovery_count() {
     # ioreg's XML includes DATA nodes unrelated to USB identity. XPath reads
     # only the numeric IDs, including on libplist 2.3 without JSON coercion.
@@ -94,7 +95,11 @@ p5_recovery_fields() {
 p5_check_dfu() {
     local fields=$1 ecid=$2 target=$3 actual chip board mode
     actual=$(printf '%s' "$fields"|jq -r '.ECID//"0"'); chip=$(printf '%s' "$fields"|jq -r '.CPID//"0"'); board=$(printf '%s' "$fields"|jq -r '.BDID//"0"'); mode=$(printf '%s' "$fields"|jq -r '.MODE//""')
-    [ "$((actual))" = "$((ecid))" ] && [ "$((chip))" = "$((0x8950))" ] && [ "$((board))" = "$(p5_target "$target"|jq -r .board_id)" ] && [ "$mode" = DFU ] || { p5_fail 'DFU device identity differs'; return 2; }
+    [ "$((actual))" = "$((ecid))" ] && [ "$((chip))" = "$((0x8950))" ] && [ "$((board))" = "$(p5_target "$target"|jq -r .board_id)" ] && [ "$mode" = DFU ] || {
+        p5_log_dfu 'Rejected DFU query' "$fields"
+        p5_fail "DFU device identity differs (expected ECID=$ecid, target=$target, CPID=0x8950, mode=DFU)"
+        return 2
+    }
 }
 p5_check_recovery() {
     local fields=$1 ecid=$2 target=$3 actual chip board mode
@@ -277,6 +282,9 @@ p5_ramboot() {
         fields=$(p5_wait_recovery "$bins" "$ecid" "$target") || return $?
         p5_upload "$bins" "$bundle/boot/DeviceTree.img3" || return $?; p5_run_timeout 60 "$bins" irecovery -c devicetree >&2 || return $?
         p5_upload "$bins" "$kernel" || return $?; p5_run_timeout 60 "$bins" irecovery -c bootx >&2 || return $?
+        p5_log 'Boot components sent; SpringBoard and display startup are not verified.'
+        p5_log "If the Apple logo persists: ./tool.sh diagnose --ecid $ecid"
+        p5_wait_boot "$bins" "$ecid" || return $?
     else printf '%s\n' "$commands" | jq -r '.[]|@sh' >&2; fi
-    jq -n --argjson commands "$commands" --argjson dependency "$dependency" --arg execute "$execute" '{preview:($execute!="yes"),commands:$commands,nand_kernel_written:false,sensor_dependency:$dependency}'
+    jq -n --argjson commands "$commands" --argjson dependency "$dependency" --arg execute "$execute" '{preview:($execute!="yes"),commands:$commands,nand_kernel_written:false,sensor_dependency:$dependency,boot_components_sent:($execute=="yes"),gui_verified:false}'
 }
