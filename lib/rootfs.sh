@@ -14,12 +14,13 @@ p5_root_add() {
     p5_json_update "$P5_FS_PLAN" --arg path "$path" --arg source "$(p5_abs "$source")" --argjson mode "$mode" --arg before "$before" --arg after "$after" '.+[{path:$path,source:$source,mode:$mode,before_sha256:(if $before=="null" then null else $before end),after_sha256:$after}]'
 }
 p5_root_config() {
-    local name=$1 option=$2 remote source output mode
+    local name=$1 option=$2 remote source output
     remote="System/Library/LaunchDaemons/com.apple.$name.plist"; source=$(p5_relative "$P5_FS_ROOT" "$remote")
     [ -f "$source" ] || { p5_fail "Missing original launchd plist: $remote"; return 2; }
     output="$P5_FS_DATA/$name.plist"; p5_config "$name" "$source" "$option" "$output"
-    if [ "$(uname -s)" = Darwin ]; then mode=$(stat -f %Lp "$source"); else mode=$(stat -c %a "$source"); fi
-    p5_root_add "$remote" "$output" "$((8#$mode))"
+    # Host extraction loses HFS permissions. launchctl skips group- or
+    # world-writable jobs, so install the stock 0644 mode on every host.
+    p5_root_add "$remote" "$output" 420
 }
 p5_rootfs_plan() {
     local bundle=$1 root=$2 data=$3 plan=$4 bb=${5:-} native=${6:-} jailbreak=${7:-no} report version ids row path source originals name model board cfg media='' native_report
