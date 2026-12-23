@@ -110,6 +110,18 @@ static size_t h4isp_image(Blob b) {
     need(found != SIZE_MAX, "H4ISP missing from shared cache");
     return found;
 }
+static void torch(Blob b) {
+    static const unsigned char before[] = {0x0a, 0x28, 0xfb, 0xda, 0x00, 0x28, 0x03, 0xdb,
+                                           0x4f, 0xf0, 0x7e, 0x50, 0xc4, 0xf8, 0x10, 0x01};
+    size_t site = SIZE_MAX;
+    for (size_t i = 0; i + sizeof(before) <= b.n; i += 2) {
+        if (memcmp(b.p + i, before, sizeof(before))) continue;
+        need(site == SIZE_MAX, "Ambiguous Celestial torch limit");
+        site = i;
+    }
+    need(site != SIZE_MAX, "Celestial torch limit missing from shared cache");
+    memcpy(b.p + site + 6, "\x00\xbf", 2);
+}
 static void camera(Blob b, Blob setfile) {
     need(setfile.n == 0x578c && digest(setfile, "a18119fd0028919b0ed97d3678fe5433752c7b84e26bdce392cc79babd7fb409"),
          "OV9762 requires the verified 7652 setfile");
@@ -132,6 +144,7 @@ static void camera(Blob b, Blob setfile) {
     b.p[whitelist + 2] = 0x62;
     b.p[model + 2] = 0x62;
     memcpy(b.p + table, profile, sizeof(profile));
+    torch(b);
 }
 int media_main(int argc, char **argv) {
     if (!strcmp(argv[1], "media-audio")) {
